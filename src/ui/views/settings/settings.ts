@@ -1,5 +1,13 @@
-import logger from '../../../logger/logger';
-import { getConsoleLogFontSize, getIgnoreUpdateButNotChanged } from '../../../cookie-monitor/config';
+/**
+ * 设置视图
+ *
+ * 职责：渲染全局设置表单（字体大小、日志级别、忽略未变化更新、read 断点开关）。
+ * 不做什么：不读写配置，表单值由模态框保存时收集。
+ * 属于哪层：adapters
+ */
+import { logger } from '../../../logger';
+import { getConsoleLogFontSize, getIgnoreUpdateButNotChanged, getEventDebuggerConfig } from '../../../cookie-monitor/config';
+import { getLoggerConfig } from '../../../logger';
 
 /**
  * 创建设置视图
@@ -9,6 +17,8 @@ export function createSettingsView(): string {
     try {
         const fontSize = getConsoleLogFontSize();
         const ignoreUnchanged = getIgnoreUpdateButNotChanged();
+        const logLevel = getLoggerConfig().level;
+        const readBreakpointEnabled = getEventDebuggerConfig().read;
         
         return `
             <div class="jscookie-settings-view">
@@ -32,11 +42,11 @@ export function createSettingsView(): string {
                         <div class="jscookie-form-row">
                             <label for="log-level">日志级别</label>
                             <select id="log-level" name="logLevel">
-                                <option value="debug">调试 (DEBUG)</option>
-                                <option value="info" selected>信息 (INFO)</option>
-                                <option value="warn">警告 (WARN)</option>
-                                <option value="error">错误 (ERROR)</option>
-                                <option value="none">关闭 (NONE)</option>
+                                ${["debug", "info", "warn", "error", "none"].map(level =>
+                                    `<option value="${level}" ${level === logLevel ? "selected" : ""}>${
+                                        ({ debug: "调试 (DEBUG)", info: "信息 (INFO)", warn: "警告 (WARN)", error: "错误 (ERROR)", none: "关闭 (NONE)" } as Record<string, string>)[level]
+                                    }</option>`
+                                ).join("")}
                             </select>
                         </div>
                     </div>
@@ -50,8 +60,8 @@ export function createSettingsView(): string {
                         </div>
                         
                         <div class="jscookie-form-row checkbox-row">
-                            <input type="checkbox" id="monitor-read" name="monitorRead" />
-                            <label for="monitor-read">监控Cookie读取操作</label>
+                            <input type="checkbox" id="monitor-read" name="monitorRead" ${readBreakpointEnabled ? 'checked' : ''} />
+                            <label for="monitor-read">读取Cookie时触发read断点（无头/自动化环境建议关闭）</label>
                         </div>
                     </div>
                 </form>

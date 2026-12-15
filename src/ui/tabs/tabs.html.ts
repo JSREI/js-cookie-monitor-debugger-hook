@@ -1,4 +1,12 @@
 /**
+ * 标签页 HTML 生成
+ *
+ * 职责：按配置生成对应的 HTML 结构。
+ * 不做什么：无副作用。
+ * 属于哪层：adapters
+ */
+
+/**
  * 标签页配置接口
  */
 export interface TabConfig {

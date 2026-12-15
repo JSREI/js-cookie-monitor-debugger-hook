@@ -11,7 +11,10 @@
     "watch": "webpack --watch --config webpack.dev.js",
     "gen:dev": "node ./scripts/generate-dev-header.js",
     "dev-headers": "node ./scripts/generate-dev-header.js",
-    "build:dev": "npm run build && npm run gen:dev"
+    "build:dev": "npm run build && npm run gen:dev",
+    "test:unit": "node test/unit/run.mjs",
+    "typecheck": "tsc --noEmit",
+    "verify": "npm run typecheck && npm run test:unit && npm run build"
   },
   "author": "CC11001100 <CC11001100@qq.com>",
   "license": "MIT",

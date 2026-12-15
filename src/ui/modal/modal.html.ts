@@ -1,4 +1,12 @@
 /**
+ * 模态框 HTML 生成
+ *
+ * 职责：按配置生成对应的 HTML 结构。
+ * 不做什么：无副作用。
+ * 属于哪层：adapters
+ */
+
+/**
  * 生成模态框HTML
  * @param title 模态框标题
  * @param content 模态框内容

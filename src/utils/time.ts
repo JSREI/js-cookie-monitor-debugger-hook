@@ -1,96 +1,34 @@
 /**
- * 时间工具函数集合
- * 提供了各种时间格式化、解析和操作函数
+ * 时间工具
+ *
+ * 职责：格式化当前时间 / Date。
+ * 不做什么：不读取页面状态。
+ * 属于哪层：shared
  */
 
 /**
- * 格式化当前时间为指定格式的字符串
- * @param format 输出格式，可选值：
- *   - 'default': "[YYYY-MM-DD HH:mm:ss.SSS]"
- *   - 'date': "YYYY-MM-DD"
- *   - 'time': "HH:mm:ss"
- *   - 'datetime': "YYYY-MM-DD HH:mm:ss"
- *   - 'iso': ISO 8601格式
- * @returns 格式化后的时间字符串
+ * 与旧版本一致的默认时间格式：「[YYYY-MM-DD HH:mm:ss.SSS] 」
+ *
+ * 旧实现刻意固定为东八区（+08:00）并输出到毫秒，这是 v0.6 之后控制台日志的既有外观，
+ * 为避免用户对日志格式的肌肉记忆失效，这里保持同样的输出，而不是改用本机时区。
  */
-export function now(format: 'default' | 'date' | 'time' | 'datetime' | 'iso' = 'default'): string {
-    const date = new Date();
-    
-    switch (format) {
-        case 'date':
-            return formatDate(date);
-        case 'time':
-            return formatTime(date);
-        case 'datetime':
-            return formatDateTime(date);
-        case 'iso':
-            return date.toISOString();
-        case 'default':
-        default:
-            return `[${formatDateTime(date, true)}]`;
-    }
+export function now(): string {
+    const date = new Date(new Date().getTime() + 1000 * 60 * 60 * 8);
+    const iso = date.toISOString(); // 2026-12-15T12:21:11.699Z
+    return `[${iso.replace("T", " ").slice(0, 23)}] `;
 }
 
-/**
- * 格式化日期部分 (YYYY-MM-DD)
- * @param date Date对象
- * @returns 格式化后的日期字符串
- */
-export function formatDate(date: Date): string {
-    return date.toLocaleDateString('zh-CN', {
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit'
-    }).replace(/\//g, '-');
-}
-
-/**
- * 格式化时间部分 (HH:mm:ss)
- * @param date Date对象
- * @param withMilliseconds 是否包含毫秒
- * @returns 格式化后的时间字符串
- */
-export function formatTime(date: Date, withMilliseconds = false): string {
-    const time = date.toLocaleTimeString('zh-CN', {
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-        hour12: false
-    });
-    
-    return withMilliseconds 
-        ? `${time}.${String(date.getMilliseconds()).padStart(3, '0')}`
-        : time;
-}
-
-/**
- * 格式化日期和时间 (YYYY-MM-DD HH:mm:ss)
- * @param date Date对象
- * @param withMilliseconds 是否包含毫秒
- * @returns 格式化后的日期时间字符串
- */
-export function formatDateTime(date: Date, withMilliseconds = false): string {
-    return `${formatDate(date)} ${formatTime(date, withMilliseconds)}`;
-}
-
-/**
- * 获取用户浏览器的当前时区偏移（分钟）
- * @returns 时区偏移（分钟）
- */
+/** 本机时区偏移（分钟） */
 export function getTimezoneOffset(): number {
     return new Date().getTimezoneOffset();
 }
 
-/**
- * 获取用户浏览器的时区名称
- * @returns 时区名称字符串，如 "Asia/Shanghai" 或 "UTC+8"
- */
+/** 本机时区名称，Intl 不可用时退化为 UTC±h */
 export function getTimezoneName(): string {
     try {
         return Intl.DateTimeFormat().resolvedOptions().timeZone;
-    } catch (e) {
-        // 如果Intl API不可用，返回基于偏移量的时区名称
-        const offset = -getTimezoneOffset() / 60; // 转换为小时且反转符号
-        return `UTC${offset >= 0 ? '+' : ''}${offset}`;
+    } catch {
+        const offset = -getTimezoneOffset() / 60;
+        return `UTC${offset >= 0 ? "+" : ""}${offset}`;
     }
-} 
+}

@@ -1,14 +1,31 @@
+/**
+ * 配置面板（模态框）
+ *
+ * 职责：打开/关闭面板、绑定表单、把设置与规则写回运行期配置。
+ * 不做什么：不直接安装 hook，不解析 cookie。
+ * 属于哪层：adapters
+ */
 import { modalStyles } from './modal.css';
 import { createModalHTML } from './modal.html';
 import { Tabs } from '../tabs';
 import { tabsStyles } from '../tabs/tabs.css';
-import { createBreakpointsView } from '../views/breakpoints';
+import { createBreakpointsView, generateBreakpointsList } from '../views/breakpoints';
 import { createSettingsView } from '../views/settings';
 import { createAboutView } from '../views/about';
 import { breakpointsStyles } from '../views/breakpoints/breakpoints.css';
 import { settingsStyles } from '../views/settings/settings.css';
 import { aboutStyles } from '../views/about/about.css';
-import logger from '../../logger/logger';
+import { logger, setLoggerConfig } from '../../logger';
+import { debuggerRules, setEffectiveRules } from '../../cookie-monitor/rules';
+import { standardizeRules } from '../../rules/standardize';
+import { setConsoleLogFontSize, setIgnoreUpdateButNotChanged, setEventDebuggerEnabled } from '../../cookie-monitor/config';
+import type { LogLevel, RuleInput } from '../../types';
+
+const LOG_LEVELS: readonly LogLevel[] = ['debug', 'info', 'warn', 'error', 'none'];
+
+function isLogLevel(value: string): value is LogLevel {
+    return (LOG_LEVELS as readonly string[]).includes(value);
+}
 
 // 保存模态框实例
 let modalInstance: HTMLElement | null = null;
@@ -161,17 +178,36 @@ function bindBreakpointEvents(modal: HTMLElement): void {
 
 /**
  * 保存配置
+ *
+ * 旧版这里是空实现（只打印“设置已保存”），这里把表单值写回配置，让设置真正生效。
  */
 function saveSettings(): void {
     try {
-        // 遍历表单并收集数据
-        const form = document.querySelector('.jscookie-settings-form');
-        if (form) {
-            // 收集表单数据的逻辑...
-            
-            logger.info('设置已保存');
-            hideModal();
+        const sizeInput = document.querySelector('#console-font-size') as HTMLInputElement | null;
+        if (sizeInput) {
+            const size = Number(sizeInput.value);
+            if (Number.isFinite(size) && size >= 8 && size <= 24) {
+                setConsoleLogFontSize(size);
+            }
         }
+
+        const unchangedInput = document.querySelector('#ignore-unchanged') as HTMLInputElement | null;
+        if (unchangedInput) {
+            setIgnoreUpdateButNotChanged(unchangedInput.checked);
+        }
+
+        const levelSelect = document.querySelector('#log-level') as HTMLSelectElement | null;
+        if (levelSelect && isLogLevel(levelSelect.value)) {
+            setLoggerConfig({ level: levelSelect.value });
+        }
+
+        const monitorReadInput = document.querySelector('#monitor-read') as HTMLInputElement | null;
+        if (monitorReadInput) {
+            setEventDebuggerEnabled('read', monitorReadInput.checked);
+        }
+
+        logger.info('设置已保存');
+        hideModal();
     } catch (error) {
         logger.error('保存设置失败', error);
     }
@@ -209,31 +245,8 @@ export function showModal(): void {
         
         // 绑定事件
         bindModalEvents(modalInstance);
-        
-        // 初始化标签页
-        initTabs();
     } catch (error) {
         logger.error('显示模态框失败', error);
-    }
-}
-
-/**
- * 初始化标签页
- */
-function initTabs(): void {
-    try {
-        // 查找模态框内容容器
-        const content = document.querySelector('.jscookie-modal-content');
-        if (content && content instanceof HTMLElement) {
-            // 创建标签页
-            new Tabs(content, [
-                { id: 'jscookie-tab-breakpoints', title: '<i class="fas fa-bug"></i> 断点列表', content: createBreakpointsView(), active: true },
-                { id: 'jscookie-tab-settings', title: '<i class="fas fa-cog"></i> 全局设置', content: createSettingsView() },
-                { id: 'jscookie-tab-about', title: '<i class="fas fa-info-circle"></i> 关于', content: createAboutView() }
-            ]);
-        }
-    } catch (error) {
-        logger.error('初始化标签页失败', error);
     }
 }
 
@@ -263,6 +276,7 @@ export function isModalVisible(): boolean {
  */
 function showAddRuleForm(): void {
     try {
+        editingIndex = -1;
         logger.info('显示添加规则表单');
 
         // 创建规则表单HTML
@@ -293,17 +307,61 @@ function showAddRuleForm(): void {
  * @param index 规则索引
  */
 function editRule(index: number): void {
-    logger.info(`编辑规则 ${index}`);
-    // TODO: 实现编辑规则功能
+    const rule = debuggerRules[index];
+    if (rule === undefined) {
+        return;
+    }
+
+    // 把已有规则回填到表单，保存时替换原位置
+    showAddRuleForm();
+    const typeSelect = document.querySelector('#rule-type') as HTMLSelectElement | null;
+    const valueInput = document.querySelector('#rule-value') as HTMLInputElement | null;
+    if (typeSelect && valueInput) {
+        if (typeof rule === 'string') {
+            typeSelect.value = 'string';
+            valueInput.value = rule;
+        } else if (rule instanceof RegExp) {
+            typeSelect.value = 'regex';
+            valueInput.value = rule.source;
+        } else {
+            typeSelect.value = 'object';
+            valueInput.value = JSON.stringify(rule);
+        }
+        editingIndex = index;
+    }
 }
+
+/** 正在编辑的规则下标；-1 表示新增 */
+let editingIndex = -1;
 
 /**
  * 删除规则
  * @param index 规则索引
  */
 function deleteRule(index: number): void {
-    logger.info(`删除规则 ${index}`);
-    // TODO: 实现删除规则功能
+    if (index < 0 || index >= debuggerRules.length) {
+        return;
+    }
+    debuggerRules.splice(index, 1);
+    // 重新标准化并刷新列表：删除立即生效
+    setEffectiveRules(standardizeRules(debuggerRules).rules);
+    refreshBreakpointsList();
+    logger.info(`已删除规则 ${index}`);
+}
+
+/** 重新渲染断点列表（新增/编辑/删除后调用） */
+function refreshBreakpointsList(): void {
+    const list = document.querySelector('.jscookie-breakpoint-list');
+    if (!list) {
+        return;
+    }
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(generateBreakpointsList(), 'text/html');
+    list.innerHTML = '';
+    while (doc.body.firstChild) {
+        list.appendChild(doc.body.firstChild);
+    }
+    bindBreakpointEvents(modalInstance ?? document.body as HTMLElement);
 }
 
 /**
@@ -384,6 +442,8 @@ function hideRuleForm(): void {
 
 /**
  * 保存规则
+ *
+ * 旧版是演示实现（只弹提示、不落盘）；现在写入规则列表并重新标准化，立即生效。
  */
 function saveRule(): void {
     try {
@@ -403,15 +463,45 @@ function saveRule(): void {
             return;
         }
 
-        logger.info(`保存规则: 类型=${ruleType}, 值=${ruleValue}`);
+        let input: RuleInput;
+        if (ruleType === 'regex') {
+            try {
+                input = new RegExp(ruleValue);
+            } catch (error) {
+                logger.error('正则表达式无效', error);
+                alert('正则表达式无效，请检查后重试');
+                return;
+            }
+        } else if (ruleType === 'object') {
+            // 高级规则允许直接写对象（不支持正则字面量，字符串匹配已够用）
+            try {
+                input = JSON.parse(ruleValue) as RuleInput;
+            } catch {
+                alert('高级规则需要是合法 JSON，如 {"events":"add|update","name":"token"}');
+                return;
+            }
+        } else {
+            input = ruleValue;
+        }
 
-        // TODO: 实现保存规则到配置的功能
+        // 编辑时替换原位置，新增时追加；随后重新标准化，错误规则会被忽略并给出提示
+        if (editingIndex >= 0 && editingIndex < debuggerRules.length) {
+            debuggerRules[editingIndex] = input;
+        } else {
+            debuggerRules.push(input);
+        }
+        editingIndex = -1;
+        const { rules: standardized, errors } = standardizeRules(debuggerRules);
+        setEffectiveRules(standardized);
+        if (errors.length) {
+            logger.error('规则配置有误：', errors);
+        }
 
-        // 暂时显示成功消息
-        alert('规则保存成功！（注意：当前为演示版本，规则不会真正保存）');
+        logger.info(`规则已保存: 类型=${ruleType}, 值=${ruleValue}`);
 
-        // 隐藏表单
+        // 重新渲染列表并收起表单
         hideRuleForm();
+        refreshBreakpointsList();
 
     } catch (error) {
         logger.error('保存规则失败', error);

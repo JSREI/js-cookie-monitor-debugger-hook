@@ -1,23 +1,36 @@
-import { debuggerRules } from '../cookie-monitor/config';
+/**
+ * 断点触发
+ *
+ * 职责：在规则命中处停下，让使用者在 DevTools 里查看本次事件的各参数。
+ * 不做什么：不做匹配。
+ * 属于哪层：services
+ */
+import { getEffectiveRules } from "../cookie-monitor/rules";
+import type { CookieEventType } from "../types";
 
 /**
- * 当断点停在这里时查看这个方法各个参数的值能够大致了解断点情况
+ * 当断点停在这里时，查看本方法各参数的值即可大致了解断点情况
  *
- *   鼠标移动到变量上查看变量的值
+ *   鼠标悬停在变量上可以查看值
  *
- * @param setCookieOriginalValue 目标网站使用document.cookie时赋值的原始值是什么，这个值没有 URL decode，
- *                                  如果要分析它请拷贝其值到外面分析，这里只是提供一种可能性
- * @param eventName 本次是发生了什么事件，add增加新cookie、update更新cookie的值、delete表示cookie被删除
- * @param cookieName 本脚本对setCookieOriginalValue解析出的cookie名字，会被URL decode
- * @param cookieValue 本脚本对setCookieOriginalValue解析出的cookie值，会被URL decode
- * @param cookieValueChanged 只在update事件时有值，用于帮助快速确定本次update有没有修改cookie的值
+ * @param setCookieOriginalValue 页面赋给 document.cookie 的原始值（未 URL decode）
+ * @param eventName 本次事件类型
+ * @param cookieName 解析出的 cookie 名（已 URL decode）
+ * @param cookieValue 解析出的 cookie 值（已 URL decode）
+ * @param cookieValueChanged 仅 update 事件有值，表示本次更新是否真的改变了值
  */
-export function testDebuggerRules(setCookieOriginalValue: string, eventName: string, cookieName: string, cookieValue: string | null, cookieValueChanged?: boolean): void {
-    for (let rule of debuggerRules) {
-        // rule当前的值表示被什么断点规则匹配到了，可以把鼠标移动到rule变量上查看
+export function testDebuggerRules(
+    setCookieOriginalValue: string,
+    eventName: CookieEventType,
+    cookieName: string,
+    cookieValue: string | null,
+    cookieValueChanged?: boolean,
+): void {
+    // 每次事件都重新读取规则集合，保证运行期增删规则立即生效
+    for (const rule of getEffectiveRules()) {
+        // 命中时 rule 变量就指向命中的规则，悬停可查看
         if (rule.test(eventName, cookieName, cookieValue)) {
-            // 如果规则匹配的话则进入断点
             debugger;
         }
     }
-} 
+}

@@ -1,108 +1,98 @@
-import { getIgnoreUpdateButNotChanged } from '../cookie-monitor/config';
-import { testDebuggerRules } from '../rules/tester';
-import { getCurrentCookieMap, parseSetCookie } from './parser';
-import logger from '../logger/logger';
+/**
+ * Cookie 事件处理
+ *
+ * 职责：把一次 document.cookie 写入判定为 add / update / delete / read，打印人类可读日志，并交给断点规则测试。
+ * 不做什么：不安装 hook，不解析字符串（parser 负责）。
+ * 属于哪层：services
+ */
+import { getIgnoreUpdateButNotChanged } from "../cookie-monitor/config";
+import { logger, logCookieEvent } from "../logger";
+import { testDebuggerRules } from "../rules";
+import { getCurrentCookieMap, parseSetCookie } from "./parser";
 
 /**
- * 这个方法的前缀起到命名空间的作用，等下调用栈追溯赋值cookie的代码时需要用这个名字作为终结标志
+ * 页面写入 document.cookie 时由 hook 调用的入口
  *
- * @param newValue Cookie新值
+ * 函数名保留 cc11001100 前缀：既作命名空间标识，也用于从调用栈里识别本工具自身的帧。
+ *
+ * @param newValue 页面赋给 document.cookie 的原始字符串
  */
 export function cc11001100_onSetCookie(newValue: string): void {
     const cookiePair = parseSetCookie(newValue);
     const currentCookieMap = getCurrentCookieMap();
 
-    // 如果过期时间为当前时间之前，则为删除，有可能没设置？虽然目前为止没碰到这样的...
+    // 过期时间早于当前时间即视为删除。注意旧版的行为是不检查 cookie 是否真的存在
     if (cookiePair.expires !== null && new Date().getTime() >= cookiePair.expires) {
-        onDeleteCookie(newValue, cookiePair.name, cookiePair.value || (currentCookieMap.get(cookiePair.name)?.value || null));
+        const value = cookiePair.value || currentCookieMap.get(cookiePair.name)?.value || null;
+        onDeleteCookie(newValue, cookiePair.name, value);
         return;
     }
 
-    // 如果之前已经存在，则是修改
+    // 已存在则是更新
     if (currentCookieMap.has(cookiePair.name)) {
-        onUpdateCookie(newValue, cookiePair.name, currentCookieMap.get(cookiePair.name)!.value || "", cookiePair.value);
+        const oldValue = currentCookieMap.get(cookiePair.name)?.value ?? "";
+        onUpdateCookie(newValue, cookiePair.name, oldValue, cookiePair.value);
         return;
     }
 
-    // 否则则为添加
+    // 否则为新增
     onAddCookie(newValue, cookiePair.name, cookiePair.value);
 }
 
 /**
- * 处理读取Cookie事件
- * @param cookieOriginalValue 原始Cookie字符串
- * @param cookieName Cookie名称
- * @param cookieValue Cookie值
+ * 处理读取 Cookie 事件
+ *
+ * 旧版的 read 断点从未接线（getter 中从未调用本函数）。当前版本保留读事件的日志与规则测试入口，
+ * 但默认只在显式开启日志级别 DEBUG 时会输出，以免每次读取都刷屏。
  */
 export function onReadCookie(cookieOriginalValue: string, cookieName: string, cookieValue: string): void {
-    // 虽然原JS版本中这个函数是空的，但为了完整性添加实现
-    // 需要触发读取Cookie功能时，取消以下代码的注释
-
-    /*
-    logger.custom('#4169E1', 'black', 
-        "read cookie, cookieName = ", cookieName,
-        ", value = ", cookieValue
-    );
-
-    testDebuggerRules(cookieOriginalValue, "read", cookieName, cookieValue, null);
-    */
+    logger.debug("read cookie, cookieName = ", cookieName, ", value = ", cookieValue);
+    testDebuggerRules(cookieOriginalValue, "read", cookieName, cookieValue);
 }
 
 /**
- * 处理删除Cookie事件
- * @param cookieOriginalValue 原始Cookie字符串
- * @param cookieName Cookie名称
- * @param cookieValue Cookie值
+ * 处理删除 Cookie 事件
+ *
+ * @param cookieOriginalValue 原始赋值字符串（未 URL decode）
+ * @param cookieName 解析出的名称
+ * @param cookieValue 解析出的值；可能为 null
  */
 export function onDeleteCookie(cookieOriginalValue: string, cookieName: string, cookieValue: string | null): void {
-    logger.custom('#E50000', 'black', 
-        "delete cookie, cookieName = ", cookieName,
-        ...(cookieValue ? [", value = ", cookieValue] : [])
-    );
-    
-    // @ts-ignore - 保持与原JS版本一致的调用方式
+    logCookieEvent("delete", cookieName, { value: cookieValue });
     testDebuggerRules(cookieOriginalValue, "delete", cookieName, cookieValue);
 }
 
 /**
- * 处理更新Cookie事件
- * @param cookieOriginalValue 原始Cookie字符串
- * @param cookieName Cookie名称
- * @param oldCookieValue 旧Cookie值
- * @param newCookieValue 新Cookie值
+ * 处理更新 Cookie 事件
+ *
+ * @param oldCookieValue 更新前的值
+ * @param newCookieValue 本次写入的值
  */
-export function onUpdateCookie(cookieOriginalValue: string, cookieName: string, oldCookieValue: string, newCookieValue: string | null): void {
+export function onUpdateCookie(
+    cookieOriginalValue: string,
+    cookieName: string,
+    oldCookieValue: string,
+    newCookieValue: string | null,
+): void {
     const cookieValueChanged = oldCookieValue !== newCookieValue;
-    
-    // 忽略cookie更新但值没变的情况
+
+    // 值未变化的更新在配置允许时整体忽略（含日志与断点）
     if (getIgnoreUpdateButNotChanged() && !cookieValueChanged) {
         return;
     }
 
-    logger.custom('#FE9900', 'black', 
-        "update cookie, cookieName = ", cookieName,
-        ...(cookieValueChanged 
-            ? [", oldValue = ", oldCookieValue, ", newValue = ", newCookieValue]
-            : [", value = ", newCookieValue]
-        ),
-        ", valueChanged = ", String(cookieValueChanged)
-    );
-
+    logCookieEvent("update", cookieName, {
+        oldValue: oldCookieValue,
+        newValue: newCookieValue,
+        valueChanged: cookieValueChanged,
+    });
     testDebuggerRules(cookieOriginalValue, "update", cookieName, newCookieValue, cookieValueChanged);
 }
 
 /**
- * 处理添加Cookie事件
- * @param cookieOriginalValue 原始Cookie字符串
- * @param cookieName Cookie名称
- * @param cookieValue Cookie值
+ * 处理添加 Cookie 事件
  */
 export function onAddCookie(cookieOriginalValue: string, cookieName: string, cookieValue: string | null): void {
-    logger.custom('#669934', 'black', 
-        "add cookie, cookieName = ", cookieName,
-        ", cookieValue = ", cookieValue
-    );
-
-    // @ts-ignore - 保持与原JS版本一致的调用方式
+    logCookieEvent("add", cookieName, { value: cookieValue });
     testDebuggerRules(cookieOriginalValue, "add", cookieName, cookieValue);
-} 
+}

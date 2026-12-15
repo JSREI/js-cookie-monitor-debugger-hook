@@ -3,8 +3,7 @@
     "target": "ES6",
     "module": "ESNext",
     "lib": ["DOM", "ES6"],
-    "allowJs": true,
-    "checkJs": true,
+    "allowJs": false,
     "outDir": "./dist",
     "rootDir": "./src",
     "strict": true,
@@ -16,7 +15,7 @@
     "isolatedModules": true,
     "noEmit": false,
     "sourceMap": true,
-    "noImplicitAny": false
+    "noImplicitAny": true
   },
   "include": ["src/**/*"],
   "exclude": ["node_modules"]

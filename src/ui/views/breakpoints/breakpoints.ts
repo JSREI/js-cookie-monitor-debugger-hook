@@ -1,5 +1,13 @@
-import { debuggerRules } from '../../../cookie-monitor/config';
-import logger from '../../../logger/logger';
+/**
+ * 断点列表视图
+ *
+ * 职责：把 debuggerRules 渲染成列表；提供格式化与列表 HTML 生成。
+ * 不做什么：不修改规则（增删由模态框负责）。
+ * 属于哪层：adapters
+ */
+import { debuggerRules } from '../../../cookie-monitor/rules';
+import { logger } from '../../../logger';
+import type { RuleInput } from '../../../types';
 
 /**
  * 创建断点列表视图
@@ -39,7 +47,7 @@ export function createBreakpointsView(): string {
  * 生成断点规则列表HTML
  * @returns 断点规则列表HTML字符串
  */
-function generateBreakpointsList(): string {
+export function generateBreakpointsList(): string {
     if (!debuggerRules || debuggerRules.length === 0) {
         return `
             <div class="jscookie-empty-list">
@@ -49,17 +57,7 @@ function generateBreakpointsList(): string {
     }
     
     const ruleItems = debuggerRules.map((rule, index) => {
-        let ruleDisplayText = '';
-        
-        // 根据规则类型生成显示文本
-        if (typeof rule === 'string') {
-            ruleDisplayText = `Cookie名称包含: "${rule}"`;
-        } else if (rule instanceof RegExp) {
-            ruleDisplayText = `Cookie名称匹配正则: ${rule.toString()}`;
-        } else if (typeof rule === 'object') {
-            // 对象类型规则
-            ruleDisplayText = formatObjectRule(rule);
-        }
+        const ruleDisplayText = formatRule(rule);
         
         return `
             <div class="jscookie-breakpoint-item" data-index="${index}">
@@ -85,38 +83,64 @@ function generateBreakpointsList(): string {
     `;
 }
 
+/** 把匹配条件渲染成可读文本 */
+function formatFilter(filter: unknown): string {
+    if (typeof filter === 'string') {
+        return `"${filter}"`;
+    }
+    if (filter instanceof RegExp) {
+        return filter.toString();
+    }
+    return String(filter);
+}
+
+/** 把一条规则（原始输入）渲染成列表里显示的文字 */
+export function formatRule(rule: RuleInput): string {
+    if (typeof rule === 'string' || rule instanceof RegExp) {
+        return rule instanceof RegExp
+            ? `Cookie名称匹配正则: ${rule.toString()}`
+            : `Cookie名称包含: "${rule}"`;
+    }
+    if (rule && typeof rule === 'object') {
+        return formatObjectRule(rule as Record<string, unknown>);
+    }
+    return '无效规则';
+}
+
 /**
  * 格式化对象类型的规则为可读文本
  * @param rule 规则对象
  * @returns 格式化后的规则文本
  */
-function formatObjectRule(rule: any): string {
+function formatObjectRule(rule: Record<string, unknown>): string {
     try {
         const parts: string[] = [];
         
-        // 检查事件类型
-        if (rule.events) {
-            parts.push(`事件: ${rule.events}`);
+        // 标准写法：events/name/value
+        if ('events' in rule || 'name' in rule) {
+            if (rule.events) {
+                parts.push(`事件: ${String(rule.events)}`);
+            }
+            if (rule.name) {
+                parts.push(`Cookie名称: ${formatFilter(rule.name)}`);
+            }
+            if (rule.value) {
+                parts.push(`Cookie值: ${formatFilter(rule.value)}`);
+            }
+            return parts.join(', ');
         }
-        
-        // 检查Cookie名称
-        if (rule.name) {
-            if (typeof rule.name === 'string') {
-                parts.push(`Cookie名称: "${rule.name}"`);
-            } else if (rule.name instanceof RegExp) {
-                parts.push(`Cookie名称匹配: ${rule.name.toString()}`);
+
+        // 简化写法：键即事件名
+        const eventKeys = ['add', 'update', 'delete'];
+        for (const key of eventKeys) {
+            if (key in rule) {
+                parts.push(`${key}: ${formatFilter(rule[key])}`);
             }
         }
-        
-        // 检查Cookie值
         if (rule.value) {
-            if (typeof rule.value === 'string') {
-                parts.push(`Cookie值: "${rule.value}"`);
-            } else if (rule.value instanceof RegExp) {
-                parts.push(`Cookie值匹配: ${rule.value.toString()}`);
-            }
+            parts.push(`Cookie值: ${formatFilter(rule.value)}`);
         }
-        
+
         return parts.join(', ');
     } catch (error) {
         return '无效规则';

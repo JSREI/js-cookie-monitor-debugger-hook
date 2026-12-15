@@ -34,6 +34,32 @@ npm run build
 
 此命令会生成压缩优化后的脚本，通常用于发布。
 
+### 单元测试与验收
+
+```bash
+npm run test:unit   # node:test + 进程内 TS 转译，直接跑 src 下的纯逻辑
+npm run typecheck   # tsc --noEmit（strict + noImplicitAny）
+npm run verify      # 上面两条 + 构建，提交前跑这一条即可
+```
+
+### 代码组织
+
+```
+src/
+  index.ts          装配入口，只调用各层公开出口
+  types/            共享类型
+  utils/            纯工具（时间、字符串、调用栈位置）
+  logger/           控制台日志渲染（保留旧版的配色与格式）
+  models/           CookiePair 等领域模型
+  events/           cookie 解析与 add/update/delete 判定
+  rules/            规则标准化、匹配与断点触发
+  hooks/            document.cookie 与 Object.defineProperty 的拦截
+  cookie-monitor/   运行期配置与装配
+  ui/               油猴菜单与配置面板（宿主适配）
+```
+
+规则现在可以在运行期增删：面板里“添加/编辑/删除”会直接写入 `debuggerRules` 并重新标准化，无需改源码重新打包。日志级别切换也真正作用于日志模块（旧版只写 localStorage、没有读取方）。
+
 ## 使用方法
 
 ### 基本使用
@@ -58,10 +84,10 @@ const debuggerRules = [/foo_\d+/];
 // 示例：更复杂的规则配置
 const debuggerRules = [
   // 当名为"sessionId"的Cookie被添加时触发断点
-  { event: "add", name: "sessionId" },
+  { events: "add", name: "sessionId" },
   
   // 当任何包含"token"的Cookie被修改时触发断点
-  { event: "update", name: /token/ },
+  { events: "update", name: /token/ },
   
   // 当Cookie值包含"admin"字样时触发断点
   { value: /admin/ }

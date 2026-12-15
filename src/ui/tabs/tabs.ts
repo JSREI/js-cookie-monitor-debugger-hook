@@ -1,3 +1,10 @@
+/**
+ * 标签页组件
+ *
+ * 职责：渲染标签页并切换激活项。
+ * 不做什么：不承载业务内容。
+ * 属于哪层：adapters
+ */
 import { tabsStyles } from './tabs.css';
 import { createTabsHTML, TabConfig } from './tabs.html';
 

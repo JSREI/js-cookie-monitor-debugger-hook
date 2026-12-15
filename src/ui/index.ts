@@ -1,4 +1,11 @@
-import { registerMenu } from './menu';
+/**
+ * UI 装配
+ *
+ * 职责：初始化宿主 UI（恢复日志级别、注册菜单、注入样式、加载图标）。
+ * 不做什么：不包含面板与视图的逻辑。
+ * 属于哪层：adapters
+ */
+import { registerMenu, restoreLoggerLevel } from './menu';
 import { showModal } from './modal';
 
 /**
@@ -6,6 +13,9 @@ import { showModal } from './modal';
  * 注册油猴菜单并准备UI组件
  */
 export function initUI(): void {
+    // 恢复上一次的日志级别（旧版只写存储不读，等于开关无效）
+    restoreLoggerLevel();
+
     // 注册油猴菜单
     registerMenu();
     
@@ -118,5 +128,5 @@ function injectGlobalStyles(): void {
 }
 
 // 导出所有UI组件
-export { registerMenu } from './menu';
+export { registerMenu, restoreLoggerLevel } from './menu';
 export { showModal, hideModal } from './modal'; 

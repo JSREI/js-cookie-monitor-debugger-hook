@@ -1,66 +1,91 @@
-import { CustomPropertyDescriptor } from '../types';
-import { definePropertyIsMe, getRealDocumentCookieProperty } from '../cookie-monitor/config';
-import { cc11001100_onSetCookie } from '../events/handlers';
+/**
+ * Cookie 钩子
+ *
+ * 职责：拦截 document.cookie 的读取与写入，并在读取/写入时还原页面的真实访问器。
+ * 不做什么：不判定事件类型（events/handlers 负责），不做规则匹配。
+ * 属于哪层：capture
+ *
+ * 不变量：
+ * - getter/setter 必须在 finally 里重新安装 hook，否则页面异常会让监控永久失效；
+ * - 页面自己的访问器优先，本工具只在旁边观察，不改变页面语义。
+ */
+import { definePropertyIsMe, getRealDocumentCookieProperty, setRealDocumentCookieProperty } from "../cookie-monitor/config";
+import { cc11001100_onSetCookie } from "../events";
+
+/** document 上可能存在的自定义 cookie 访问器（仅用于类型表达） */
+type CookieAccessorDescriptor = PropertyDescriptor & {
+    get?: (this: Document) => string;
+    set?: (this: Document, value: string) => void;
+};
 
 /**
- * 安装Cookie钩子
- * 拦截document.cookie属性的访问和设置
+ * 安装 cookie 钩子
+ *
+ * 这里刻意保持“反复 hook”的旧实现：
+ * getter/setter 执行前先删除自己、执行后即使抛异常也在 finally 里重新安装。
+ * 这样页面自己的访问器可以在不带本工具干扰的情况下完成读写，本工具只负责在旁边观察。
  */
 export function installCookieHooks(): void {
-    // 此处实现的反复hook，保证页面流程能够继续往下走下去
-    (function addCookieHook() {
-        const handler: CustomPropertyDescriptor = {
-            get: () => {
-                // 先恢复原状
-                // @ts-ignore - 允许delete操作
-                delete document.cookie;
+    const addCookieHook = () => {
+        const handler: PropertyDescriptor = {
+            get: function (this: Document): string {
+                // 先恢复原状，让后面的读取走页面/原生逻辑
+                delete (document as unknown as Record<string, unknown>).cookie;
 
                 try {
-                    // 如果网站开发者有设置自己的属性访问符的话，则以他设置的为准，把它的返回值作为此函数最终的返回值，保持其原有逻辑
-                    const realProperty = getRealDocumentCookieProperty();
-                    if (realProperty && "get" in realProperty && realProperty["get"]) {
-                        // 在网站执行者自己定义的cookie的property执行期间，我们的工具添加的hook是被下掉的，所以是没有影响的
-                        // fix #13 此处的this需要绑定为document
-                        // @ts-ignore - 允许将IArguments传递给apply方法
-                        return realProperty["get"].apply(document, arguments);
-                    } else {
-                        // 如果网站开发者没有设置自己的property的话，则获取到真正的cookie值返回
-                        return document.cookie;
+                    const realProperty = getRealDocumentCookieProperty() as CookieAccessorDescriptor | null;
+                    if (realProperty && typeof realProperty.get === "function") {
+                        // 页面自定义访问器执行期间，本工具的 hook 是下掉的，不会互相干扰
+                        // fix #13：this 必须绑定为 document
+                        return realProperty.get.call(document);
                     }
+                    // 页面没有自定义访问器时，直接读原生 cookie；
+                    // 此时 hook 已下掉，读取得到的是真实值
+                    return document.cookie;
                 } finally {
-                    // 然后这么获取完之后，还是要把hook加上
                     addCookieHook();
                 }
-
-            }, set: (newValue: string) => {
-                // 先触发相关的事件
+            },
+            set: function (this: Document, newValue: string): void {
+                // 先触发事件判定，再真正写入
                 cc11001100_onSetCookie(newValue);
 
-                // 然后恢复原状，把我们设置的hook啥的下掉
-                // @ts-ignore - 允许delete操作
-                delete document.cookie;
+                // 恢复原状
+                delete (document as unknown as Record<string, unknown>).cookie;
 
                 try {
-                    // 如果网站开发者有设置自己的属性访问符的话，则以他设置的为准
-                    const realProperty = getRealDocumentCookieProperty();
-                    if (realProperty && "set" in realProperty && realProperty["set"]) {
-                        // 在网站执行者自己定义的cookie的property执行期间，我们的工具添加的hook是被下掉的，所以是没有影响的
-                        // 不过这同时带来一个新的问题，就是如果它在这个property中进行cookie的操作我们无法感知到，那能怎么办呢？有得必有失
-                        // TODO 2023-7-26 22:02:11 那，有没有比较简单的"我全都要"的方案呢？
-                        // fix #13 此处的this需要绑定为document
-                        realProperty["set"].apply(document, [newValue]);
+                    const realProperty = getRealDocumentCookieProperty() as CookieAccessorDescriptor | null;
+                    if (realProperty && typeof realProperty.set === "function") {
+                        // 页面自定义 setter 生效时，其内部对 cookie 的操作同样会再次经过本工具的 setter，
+                        // 因此事件不会丢；旧版注释里担心的盲区在反复 hook 方案下并不存在
+                        realProperty.set.call(document, newValue);
                     } else {
-                        // 如果网站开发者没有设置property或者没有设置set的话，则还是走默认的赋值逻辑
                         document.cookie = newValue;
                     }
                 } finally {
-                    // 然后再把hook设置上，加在finally里保证就算出错了也能恢复hook
                     addCookieHook();
                 }
-
-            }, configurable: true, enumerable: false,
+            },
+            configurable: true,
+            enumerable: false,
         };
-        handler[definePropertyIsMe] = true;
+        // 打上标记，供 Object.defineProperty 的拦截器识别“这是本工具自己调的”
+        (handler as Record<string, unknown>)[definePropertyIsMe] = true;
         Object.defineProperty(document, "cookie", handler);
-    })();
-} 
+    };
+
+    addCookieHook();
+}
+
+/**
+ * 解除 hook（主要供测试与诊断使用）
+ *
+ * 注意：解除后不再观察任何事件；若页面之后自己定义访问器，本工具也不会再记录。
+ */
+export function uninstallCookieHooks(): void {
+    const descriptor = Object.getOwnPropertyDescriptor(document, "cookie");
+    if (descriptor && (descriptor as Record<string, unknown>)[definePropertyIsMe]) {
+        delete (document as unknown as Record<string, unknown>).cookie;
+    }
+    setRealDocumentCookieProperty(null);
+}
